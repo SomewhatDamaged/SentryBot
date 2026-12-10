@@ -270,41 +270,41 @@ class MyClient(discord.Client):
         if message.author.bot:
             return
         try:
-            me = await message.guild.fetch_member(self.user.id)
-            if bool(message.author.guild_permissions.ban_members):
-                for member in message.mentions:
-                    if member.id == self.user.id:
-                        if "sync commands" in message.content and message.author.id == self.application.owner.id:
-                            log.info(f"Trying to sync commands for: {message.author}")
-                            await self.setup_command_hook()
-                            await message.reply(f"Synced commands, {message.author.mention}!")
-                            return
-                        if "check data" in message.content and message.author.id == self.application.owner.id:
-                            try:
-                                log.info(f"Checking data for: {message.author}")
-                                memory_info = self.queue.mem_tracker.memory_info
-                                memory_data = self.queue.mem_tracker.average_mem_per_task
-                                max_mem = int(max(self.queue.mem_tracker.last_ten_tasks))
-                                time_data = str(timedelta(seconds=round(self.queue.time_tracker.average_time_per_task, 2)))
-                                def clean_timedelta(s: str) -> str:
-                                    while s[-1] == '0':
-                                        s = s[:-1]
-                                    s = s.split(":", 1)[1]
-                                    return s
-                                message_text = f"Average memory per task: {HumanBytes.format(memory_data)}\n"
-                                message_text += f"Max memory for last {len(self.queue.mem_tracker.last_ten_tasks)} tasks: {HumanBytes.format(max_mem)}\n"
-                                message_text += f"Free memory: {HumanBytes.format(memory_info.memory_free)}\n"
-                                message_text += f"Average time per task: {clean_timedelta(time_data)}\n"
-                            except ValueError:
-                                message_text = f"Not enough data yet!"
-                            await message.reply(message_text)
-                            return
-                        # ...
-                        log.info(f"Acknowledging I can hear and chat for: {message.author}")
+            for member in message.mentions:
+                if member.id == self.user.id:
+                    if "sync commands" in message.content and message.author.id == self.application.owner.id:
+                        log.info(f"Trying to sync commands for: {message.author} on server: {message.guild.name}")
+                        await self.setup_command_hook()
+                        await message.reply(f"Synced commands, {message.author.mention}!")
+                        return
+                    if "check data" in message.content and message.author.id == self.application.owner.id:
+                        try:
+                            log.info(f"Checking data for: {message.author} on server: {message.guild.name}")
+                            memory_info = self.queue.mem_tracker.memory_info
+                            memory_data = self.queue.mem_tracker.average_mem_per_task
+                            max_mem = int(max(self.queue.mem_tracker.last_ten_tasks))
+                            time_data = str(timedelta(seconds=round(self.queue.time_tracker.average_time_per_task, 2)))
+                            def clean_timedelta(s: str) -> str:
+                                while s[-1] == '0':
+                                    s = s[:-1]
+                                s = s.split(":", 1)[1]
+                                return s
+                            message_text = f"Average memory per task: {HumanBytes.format(memory_data)}\n"
+                            message_text += f"Max memory for last {len(self.queue.mem_tracker.last_ten_tasks)} tasks: {HumanBytes.format(max_mem)}\n"
+                            message_text += f"Free memory: {HumanBytes.format(memory_info.memory_free)}\n"
+                            message_text += f"Average time per task: {clean_timedelta(time_data)}\n"
+                        except ValueError:
+                            message_text = f"Not enough data yet!"
+                        await message.reply(message_text)
+                        return
+                    # ...
+                    if bool(message.author.guild_permissions.ban_members) or message.author.id == self.application.owner.id:
+                        log.info(f"Acknowledging I can hear and chat for: {message.author} on server: {message.guild.name}")
                         await message.reply(f"I hear you, {message.author.mention}!")
                         return
             urls = await get_urls(message)
-            await self.queue.add(message, urls)
+            if urls:
+                await self.queue.add(message, urls)
         except Exception:
             log.process_exception("Something went wrong!")
 
