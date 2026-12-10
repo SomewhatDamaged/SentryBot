@@ -300,6 +300,7 @@ class MyClient(discord.Client):
                             await message.reply(message_text)
                             return
                         # ...
+                        log.info(f"Acknowledging I can hear and chat for: {message.author}")
                         await message.reply(f"I hear you, {message.author.mention}!")
                         return
             urls = await get_urls(message)
