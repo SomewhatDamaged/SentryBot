@@ -262,6 +262,9 @@ class MyClient(discord.Client):
             await interaction.followup.send("^^^^ Please report this message! ^^^^", wait=True, ephemeral=True)
 
 
+    async def on_message_edit(self, _, new_message: discord.Message):
+        await self.on_message(new_message)
+
     async def on_message(self, message):
         if message.guild is None:
             return
