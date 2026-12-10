@@ -292,7 +292,7 @@ class MyClient(discord.Client):
                                     s = s.split(":", 1)[1]
                                     return s
                                 message_text = f"Average memory per task: {HumanBytes.format(memory_data)}\n"
-                                message_text += f"Max memory for last 10 tasks: {HumanBytes.format(max_mem)}\n"
+                                message_text += f"Max memory for last {len(self.queue.mem_tracker.last_ten_tasks)} tasks: {HumanBytes.format(max_mem)}\n"
                                 message_text += f"Free memory: {HumanBytes.format(memory_info.memory_free)}\n"
                                 message_text += f"Average time per task: {clean_timedelta(time_data)}\n"
                             except ValueError:
