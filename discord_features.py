@@ -16,6 +16,7 @@ TIMEOUT_FOR: int = 12 # How many hours to timeout users for (if the bot can)
 url_regex = re.compile(r"https?://(?:www\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z0-9()]{1,16}\b[-a-zA-Z0-9()@:%_+.,~#?&/=\[\]]*", flags=re.IGNORECASE)
 
 async def get_urls(message: discord.Message) -> list:
+    """Gets a list of URLs from a message"""
     items_to_check = []
     if message.message_snapshots:
         for forwarded_message in message.message_snapshots:
