@@ -65,7 +65,7 @@ class Downloader:
                 process_exception("Exception raised in update_string_hashes")
             await asyncio.sleep(POLLING_DELAY * 60)
 
-    async def download_image(self, url: str) -> io.BytesIO:
+    async def download_image(self, url: str) -> list:
         async with self.session.get(url, headers=self.headers) as response:
             try:
                 response.raise_for_status()
@@ -102,13 +102,20 @@ class Downloader:
 
     @timeout_decorator.async_timeout(10)
     async def get_hash_and_ocr(self, url: str) -> tuple[list[tuple[imagehash.ImageHash, list[int], str]],Union[dict, None]]:
-        image = await self.download_image(url) # Download image
+        images = await self.download_image(url) # Download image
+        hash_tasks = []
+        last_image: tuple[imagehash.ImageHash, list[int], str]
         async with asyncio.TaskGroup() as group:
-            ocr_task = group.create_task(self.get_ocr(image)) # Start task to OCR
-            hash_task = group.create_task(self.get_hash(image)) # Start task to hash
+            ocr_task = group.create_task(self.get_ocr(images[-1]))  # Start task to OCR
+            for image in images:
+                hash_tasks.append(group.create_task(self.get_hash(image))) # Start task to hash
         ocr_result = self.analyze_ocr(ocr_task.result())
-        hash_data = hash_task.result()
-        return hash_data, ocr_result
+        for index, hash_task in enumerate(hash_tasks):
+            hash_result = hash_task.result()
+            last_image: tuple[imagehash.ImageHash, list[int], str] = hash_result
+            if hash_result is not None:
+                return hash_result, ocr_result
+        return [last_image], ocr_result
 
     async def get_hash(self, image: io.BytesIO) -> list[tuple[imagehash.ImageHash, list[int], str]]:
         hash_data: list[tuple[imagehash.ImageHash, list[int], str]] = []
