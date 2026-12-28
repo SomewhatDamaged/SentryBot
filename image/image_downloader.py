@@ -100,7 +100,7 @@ class Downloader:
             return False
         raise SentryBotException(f"Website returned status '{response.status}' instead of 200 or 404", {})
 
-    @timeout_decorator.async_timeout(10)
+    @timeout_decorator.async_timeout(15)
     async def get_hash_and_ocr(self, url: str) -> tuple[list[tuple[imagehash.ImageHash, list[int], str]],Union[dict, None]]:
         images = await self.download_image(url) # Download image
         hash_tasks = []

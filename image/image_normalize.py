@@ -6,13 +6,13 @@ import asyncio
 
 from sentrybot_exceptions import SentryBotException, ForbiddenImageFormatException
 from wand.resource import limits
+from PIL import Image as PilImage, ImageStat
+import hashlib
 
 from my_logging import make_logger, process_exception
 log = make_logger()
 
-MAX_ANIMATED_FRAMES = 20  # Reject or truncate abusive frame floods
-
-
+PilImage.MAX_IMAGE_PIXELS = 33_554_432
 # Cap pixel dimensions (blocks 65000x65000 1-bit decompression bombs)
 limits['width'] = 8192        # max 8192px wide
 limits['height'] = 8192       # max 8192px tall
@@ -26,6 +26,12 @@ limits['disk'] = 0                     # 0 bytes = forbid spilling huge temp fil
 # Cap processing time (in seconds)
 limits['time'] = 10                    # abort if decoding/coalescing takes > 10s
 
+FORBIDDEN_FTYP_BRANDS = {
+    b"heic", b"heix", b"hevc", b"hevx",  # HEIC variants
+    b"heim", b"heis", b"hevm", b"hevs",  # HEIC image sequences
+    b"mif1", b"msf1",                    # Generic HEIF containers
+    b"avif", b"avis",                    # AVIF & animated AVIF sequences
+}
 
 async def convert_to_png_async(image_in) -> list:
     loop = asyncio.get_event_loop()
@@ -41,76 +47,109 @@ async def convert_to_png_async(image_in) -> list:
 
 def convert_to_png(image_in: BytesIO) -> Union[BytesIO, None, str, list]:
     try:
-        image_out = BytesIO()
-        with Image(file=image_in) as image:
-            check_format(image.mimetype, image.format)
-            images = check_animated(image)
-            if images is not None:
-                return images
-            image.convert("PNG")
-            image.save(image_out)
-        image_out.seek(0)
-        return image_out
+        check_format(image_in)
+        return check_animated(image_in)
     except ForbiddenImageFormatException as e:
         return str(e)
     except Exception:
         process_exception()
         return None
 
-def is_blank_frame(frame: Image, threshold: float = 0.01) -> bool:
-    return (frame.standard_deviation / frame.quantum_range) < threshold
+def is_blank_pil_frame(rgba_frame: PilImage.Image, threshold: float = 2.5) -> bool:
+    """
+    Fast C-level standard deviation check via Pillow's ImageStat (0-255 scale).
+    A threshold of 2.5 (~1% of 255) catches solid black/white/blank frames in <1ms.
+    """
+    stat = ImageStat.Stat(rgba_frame.convert("L"))
+    return stat.stddev[0] < threshold
 
-def check_animated(image) -> Union[None, list]:
-    frame_count = len(image.sequence)
-    if frame_count <= 1: # not animation
-        return None
+MAX_FRAMES_TO_SCAN = 10  # Never process more than 10 frames per file
 
-    if frame_count > MAX_ANIMATED_FRAMES: # block video/bombs
-        raise ValueError(f"Too many frames: {frame_count} (max {MAX_ANIMATED_FRAMES})")
-    else:
-        durations = []
-        for frame in image.sequence:
-            tps = frame.ticks_per_second or 100
-            durations.append((frame.delay / tps) * 1000)
-        max_duration = max(durations)
-        last_index = len(image.sequence) - 1
+def get_sample_indices(total_frames: int, max_samples: int = MAX_FRAMES_TO_SCAN) -> list[int]:
+    if total_frames <= max_samples:
+        return list(range(total_frames))
+    # Always inspect frame 0, frame 1 (catches 1-frame decoy), and the last frame
+    indices = {0, 1, total_frames - 1}
+    # Fill remaining slots evenly across the rest of the animation
+    step = (total_frames - 1) / (max_samples - 1)
+    for i in range(1, max_samples - 1):
+        indices.add(round(i * step))
+    return sorted(indices)
+
+def check_animated(image: BytesIO) -> Union[None, list]:
+    with PilImage.open(image) as pil_img:
+        frame_count = getattr(pil_img, "n_frames", 1)
+        if frame_count <= 1: # not animation
+            image_out = BytesIO()
+            image.seek(0)
+            with Image(file=image) as single_image:
+                with single_image.convert("PNG") as converted:
+                    converted.save(file=image_out)
+                image_out.seek(0)
+                return [image]
+        sample_indices = get_sample_indices(frame_count, MAX_FRAMES_TO_SCAN)
+        last_index = frame_count - 1
+        candidates = []
+        for idx in sample_indices:
+            pil_img.seek(idx)
+            duration_ms = pil_img.info.get("duration", 0)
+            rgba = pil_img.convert("RGBA")
+
+            if idx == last_index:
+                last_rgba = rgba
+
+            # Downsample to 64x64 for ~0.1ms blank & hash checks (500x faster than full-res)
+            tiny = rgba.resize((64, 64), PilImage.Resampling.NEAREST)
+            blank = is_blank_pil_frame(tiny)
+            pixel_hash = hashlib.blake2b(tiny.tobytes(), digest_size=16).hexdigest()
+
+            candidates.append({
+                "idx": idx,
+                "duration_ms": duration_ms,
+                "blank": blank,
+                "hash": pixel_hash,
+                "rgba": rgba,  # Keep reference in RAM so we NEVER seek twice!
+            })
+
+        max_duration = max(c["duration_ms"] for c in candidates)
         images = []
-        seen_signatures = set()
-        for index, frame in enumerate(image.sequence):
-            duration_ms = durations[index]
-            if index != last_index and max_duration > 0 and duration_ms < (max_duration * 0.2): # check for short frames
+        seen_hashes = set()
+        winning_frames = []
+        for c in candidates:
+            # 1. Skip short frames
+            if c["idx"] != last_index and max_duration > 0 and c["duration_ms"] < (max_duration * 0.2):
                 continue
-            with Image(image=frame) as standalone_frame:
-                if is_blank_frame(standalone_frame):
-                    continue
-                sig = standalone_frame.signature
-                if sig in seen_signatures: # check for dupe frames
-                    continue
-                seen_signatures.add(sig)
-                image_out = BytesIO()
-                with standalone_frame.convert("PNG") as converted:
-                    converted.save(file=image_out)
-                image_out.seek(0)
-                images.append(image_out)
-        if not images:
-            with Image(image=image.sequence[-1]) as last_frame:
-                image_out = BytesIO()
-                with last_frame.convert("PNG") as converted:
-                    converted.save(file=image_out)
-                image_out.seek(0)
-                images.append(image_out)
+            # 2. Skip blank/solid frames
+            if c["blank"]:
+                continue
+            # 3. Skip duplicate frames
+            if c["hash"] in seen_hashes:
+                continue
+
+            seen_hashes.add(c["hash"])
+            winning_frames.append(c["rgba"])
+
+        if not winning_frames and last_rgba is not None:
+            winning_frames.append(last_rgba)
+
+        for rgba in winning_frames:
+            png_buf = BytesIO()
+            rgba.save(png_buf, format="PNG", compress_level=1)
+            png_buf.seek(0)
+            images.append(png_buf)
         return images
 
 def get_image_mime(image_in: BytesIO) -> str:
     with Image(file=image_in) as image:
         return image.mimetype.lower()
 
-def check_format(image_mime: Union[str,None], image_format: Union[str,None]):
+def check_format(image_in: BytesIO):
     """Will raise a ForbiddenImageFormatException if image_mime or image_format are not supported"""
-    forbidden_formats = []
-    forbidden_formats += ["HEIF", "HEIC", "AVIF"] # Because XKCD https://xkcd.com/2347/ and https://heif-heist.com/
-    image_format = image_format.upper() if image_format else ""
-    image_mime = image_mime.upper() if image_mime else ""
-    for formats in forbidden_formats:
-        if formats in image_mime or formats in image_format:
-            raise ForbiddenImageFormatException(f"Forbidden file format detected: {formats}")
+    image_in.seek(0)
+    header = image_in.read(32)
+    image_in.seek(0)
+    if len(header) >= 12 and header[4:8] == b"ftyp":
+        header_window = header[8:32]
+        for brand in FORBIDDEN_FTYP_BRANDS:
+            if brand in header_window:
+                raise ForbiddenImageFormatException(f"Forbidden file format detected: {header[8:32]}")
