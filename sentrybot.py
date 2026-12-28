@@ -194,7 +194,6 @@ class MyClient(discord.Client):
     @discord.app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
     async def context_menu_inspect(self, interaction: discord.Interaction, message: discord.Message):
         embeds: list[discord.Embed] = []
-        message_content = ""
         try:
             await interaction.response.send_message(content="Working on it...", ephemeral=True)
             items_to_check = await get_urls(message)
