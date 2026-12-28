@@ -78,15 +78,11 @@ def get_sample_indices(total_frames: int, max_samples: int = MAX_FRAMES_TO_SCAN)
 
 def check_animated(image: BytesIO) -> Union[None, list]:
     with PilImage.open(image) as pil_img:
+        if pil_img.format not in ("WEBP", "GIF"):
+            return [convert_bytes_to_png(image)]
         frame_count = getattr(pil_img, "n_frames", 1)
         if frame_count <= 1: # not animation
-            image_out = BytesIO()
-            image.seek(0)
-            with Image(file=image) as single_image:
-                with single_image.convert("PNG") as converted:
-                    converted.save(file=image_out)
-                image_out.seek(0)
-                return [image]
+            return [convert_bytes_to_png(image)]
         sample_indices = get_sample_indices(frame_count, MAX_FRAMES_TO_SCAN)
         last_index = frame_count - 1
         candidates = []
@@ -138,6 +134,15 @@ def check_animated(image: BytesIO) -> Union[None, list]:
             png_buf.seek(0)
             images.append(png_buf)
         return images
+
+def convert_bytes_to_png(image: BytesIO) -> BytesIO:
+    image_out = BytesIO()
+    image.seek(0)
+    with Image(file=image) as single_image:
+        with single_image.convert("PNG") as converted:
+            converted.save(file=image_out)
+        image_out.seek(0)
+    return image_out
 
 def get_image_mime(image_in: BytesIO) -> str:
     with Image(file=image_in) as image:
